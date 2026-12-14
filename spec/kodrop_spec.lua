@@ -59,10 +59,12 @@ assert(not done, "truncated body must not be done")
 local tmp = os.tmpname()
 os.remove(tmp)
 assert(os.execute("mkdir " .. tmp))
+local dirs = { [tmp] = true }
 local fake_lfs = {
+    mkdir = function(p) dirs[p] = os.execute("mkdir '" .. p .. "'") return dirs[p] end,
     attributes = function(p, what)
         local m
-        if p == tmp then m = "directory"
+        if dirs[p] then m = "directory"
         else local f = io.open(p, "rb") if f then f:close() m = "file" end end
         if what then return m end
         return m and { mode = m }
@@ -142,6 +144,19 @@ assert(listing:find("b (2).txt", 1, true) == nil and not listing:find(".part", 1
 assert(request("POST /api/upload?path=%2F HTTP/1.1\r\nContent-Length: 0\r\n\r\n"):match("^HTTP/1.0 403"))
 assert(request("GET /api/dl?path=..%2Fetc%2Fpasswd HTTP/1.1\r\n\r\n"):match("^HTTP/1.0 400"))
 assert(request("GET / HTTP/1.1\r\n\r\n"):match("<html>$"))
+
+local function folder_upload(fname)
+    local b = "--" .. boundary .. '\r\nContent-Disposition: form-data; name="file"; filename="' .. fname
+        .. '"\r\n\r\nhi\r\n--' .. boundary .. "--\r\n"
+    return request("POST /api/upload?path=%2F HTTP/1.1\r\nX-KoDrop: 1\r\n"
+        .. "Content-Type: multipart/form-data; boundary=" .. boundary .. "\r\n"
+        .. "Content-Length: " .. #b .. "\r\n\r\n" .. b)
+end
+assert(folder_upload("Top/sub/c.txt"):match("^HTTP/1.0 200"))
+assert(io.open(tmp .. "/Top/sub/c.txt", "rb"), "folder upload did not create subfolders")
+assert(folder_upload("Top/sub/c.txt"):match("^HTTP/1.0 200") and io.open(tmp .. "/Top/sub/c (1).txt", "rb"))
+assert(folder_upload("Top/../../x.txt"):match("^HTTP/1.0 400"), "dotdot folder accepted")
+assert(folder_upload("a.epub/x.txt"):match("^HTTP/1.0 409"), "file used as folder")
 
 os.execute("rm -rf '" .. tmp .. "'")
 print("kodrop spec: all checks passed")

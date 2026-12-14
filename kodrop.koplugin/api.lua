@@ -208,7 +208,7 @@ function Api.new(opts)
     end
 
     routes["POST /api/upload"] = function(c)
-        local dir = resolve(c.req.query.path or "/")
+        local dir, r = resolve(c.req.query.path or "/")
         if mode(dir) ~= "directory" then fail(404, "Not a folder") end
         local ctype = c.req.headers["content-type"] or ""
         local boundary = ctype:match('boundary="([^"]+)"') or ctype:match("boundary=([^;%s]+)")
@@ -219,11 +219,11 @@ function Api.new(opts)
         if not remaining then fail(411, "Content-Length required") end
 
         local saved, current = {}, nil
-        local function unique(name)
+        local function unique(into, name)
             local stem, ext = name:match("^(.+)(%.[^.]+)$")
             if not stem then stem, ext = name, "" end
             local cand, n = name, 1
-            while mode(dir .. "/" .. cand) or mode(dir .. "/" .. cand .. ".part") do
+            while mode(into .. "/" .. cand) or mode(into .. "/" .. cand .. ".part") do
                 cand = string.format("%s (%d)%s", stem, n, ext)
                 n = n + 1
             end
@@ -232,13 +232,27 @@ function Api.new(opts)
         local function on_part(raw)
             local fname = raw:match('[Ff]ilename="([^"]*)"')
             if not fname then return nil end
-            fname = fname:gsub("%%22", '"'):match("([^/\\]*)$"):gsub("%c", "")
-            if not Api.valid_name(fname) then fail(400, "Invalid file name") end
-            local final = unique(fname)
-            local part_path = dir .. "/" .. final .. ".part"
+            -- a folder upload sends "top/sub/name"; missing folders are created
+            local segs = {}
+            for seg in fname:gsub("%%22", '"'):gsub("%c", ""):gmatch("[^/]+") do segs[#segs + 1] = seg end
+            local name = (table.remove(segs) or ""):match("([^\\]*)$")
+            local into, sub, shown = dir, r == "/" and "" or r, ""
+            for _, seg in ipairs(segs) do
+                if not Api.valid_name(seg) then fail(400, "Invalid folder name") end
+                sub, shown = sub .. "/" .. seg, shown .. seg .. "/"
+                into = resolve(sub)
+                local m = mode(into)
+                if not m then
+                    local okm, merr = lfs.mkdir(into)
+                    if not okm then fail(500, "mkdir failed: " .. tostring(merr)) end
+                elseif m ~= "directory" then fail(409, "Not a folder: " .. seg) end
+            end
+            if not Api.valid_name(name) then fail(400, "Invalid file name") end
+            local final = unique(into, name)
+            local part_path = into .. "/" .. final .. ".part"
             local f, err = io.open(part_path, "wb")
             if not f then fail(500, "Cannot create file: " .. tostring(err)) end
-            current = { f = f, part = part_path, final = dir .. "/" .. final, name = final }
+            current = { f = f, part = part_path, final = into .. "/" .. final, name = shown .. final }
             return {
                 write = function(s)
                     if s ~= "" and not current.f:write(s) then fail(507, "Write failed (storage full?)") end

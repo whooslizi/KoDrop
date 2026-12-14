@@ -38,11 +38,11 @@ body.dragging #dz{display:block}
 </style></head><body>
 <header><div class="bar">
 <button id="back" aria-label="Back">&larr;</button><button id="up" aria-label="Up">&uarr;</button>
-<button id="mk">+ Folder</button><button id="ub" class="pri">Upload</button>
-<input id="fi" type="file" multiple hidden>
+<button id="mk">+ Folder</button><button id="ub" class="pri">Upload</button><button id="ufd">Upload folder</button>
+<input id="fi" type="file" multiple hidden><input id="fd" type="file" webkitdirectory hidden>
 <span id="sel" class="bar" hidden><button id="smv">Move</button><button id="sdel" class="dan">Delete</button></span>
 </div><nav id="crumbs"></nav></header>
-<main><ul id="list"></ul><div id="empty" hidden>Empty folder. Drop files here or tap Upload.</div></main>
+<main><ul id="list"></ul><div id="empty" hidden>Empty folder. Drop files or folders here or tap Upload.</div></main>
 <div id="ups"></div><div id="dz"></div>
 <script>
 const $=s=>document.querySelector(s), enc=encodeURIComponent;
@@ -111,31 +111,56 @@ function target(el,path){
   el.addEventListener('dragleave',()=>el.classList.remove('drop'));
   el.addEventListener('drop',ev=>{ev.preventDefault();ev.stopPropagation();el.classList.remove('drop');endDrag();
     const m=ev.dataTransfer.getData('application/x-kodrop');
-    if(m)move(JSON.parse(m),path);else if(ev.dataTransfer.files.length)upload(ev.dataTransfer.files,path)})}
+    if(m)move(JSON.parse(m),path);else dropped(ev.dataTransfer,path)})}
 const hasFiles=e=>[...e.dataTransfer.types].includes('Files');
 addEventListener('dragenter',e=>{if(hasFiles(e)){dc++;document.body.classList.add('dragging')}});
 addEventListener('dragleave',e=>{if(hasFiles(e)&&--dc<=0)endDrag()});
 addEventListener('dragover',e=>e.preventDefault());
-addEventListener('drop',e=>{e.preventDefault();endDrag();if(e.dataTransfer.files.length)upload(e.dataTransfer.files,cur)});
+addEventListener('drop',e=>{e.preventDefault();endDrag();dropped(e.dataTransfer,cur)});
+// entries must be read during the drop event, the list is emptied afterwards
+function dropped(dt,dir){
+  const es=[...dt.items].map(i=>i.webkitGetAsEntry&&i.webkitGetAsEntry()).filter(Boolean);
+  if(!es.length)return upload(dt.files,dir);
+  upload([...dt.files].filter((f,i)=>!es.some(e=>e.isDirectory&&e.name==f.name)),dir);
+  for(const e of es)if(e.isDirectory)walk(e,'').then(fs=>upFolder(e.name,fs,dir),oops)}
+async function walk(en,pre){
+  if(en.isFile)return[[await new Promise((a,z)=>en.file(a,z)),pre+en.name]];
+  const r=en.createReader(),out=[];let b;
+  while((b=await new Promise((a,z)=>r.readEntries(a,z))).length)for(const c of b)out.push(...await walk(c,pre+en.name+'/'));
+  return out}
+function choose(name){return modal((d,done)=>d.append(h('h3',{},'"'+name+'" already exists'),h('div',{className:'acts'},
+  h('button',{onclick:()=>done()},'Cancel'),h('button',{onclick:()=>done('keep')},'Keep both'),h('button',{className:'pri dan',onclick:()=>done('replace')},'Replace'))))}
+// replace uploads into a hidden staging folder and swaps only after every file arrived
+async function upFolder(name,fs,dir){
+  if(!fs.length)return;let top=name,ok,bad,names;
+  try{names=Object.values((await api('/api/ls?path='+enc(dir))).entries||{}).map(e=>e.name)}catch(x){return oops(x)}
+  if(names.includes(name)){const c=await choose(name);if(!c)return;
+    if(c=='keep')for(let n=1;names.includes(top);n++)top=name+' ('+n+')';
+    else{top='.kodrop-'+name;const tmp=join(dir,top),gone=()=>api('/api/delete',{paths:[tmp]}).catch(()=>{});
+      await gone();bad=gone;
+      ok=async()=>{try{await api('/api/delete',{paths:[join(dir,name)]});await api('/api/rename',{path:tmp,name})}catch(x){oops(x)}}}}
+  enqueue(fs.map(([f,r])=>[f,r.replace(/^[^/]*/,top)]),dir,name+'/',ok,bad)}
 
 const q=[];let busy=false;
-function upload(files,dir){
-  for(const f of files){const bar=h('progress',{max:1,value:0}),label=h('div',{},f.name+' → '+dir);
-    const row=h('div',{className:'up'},label,bar);$('#ups').append(row);q.push({f,dir,bar,row,label})}
-  pump()}
+function upload(files,dir){for(const f of files)enqueue([[f,f.name]],dir,f.name)}
+function enqueue(fs,dir,title,ok,bad){const bar=h('progress',{max:1,value:0}),label=h('div',{},title+' → '+dir);
+  const row=h('div',{className:'up'},label,bar);$('#ups').append(row);q.push({fs,dir,bar,row,label,ok,bad});pump()}
 function pump(){
   if(busy||!q.length)return;busy=true;const j=q.shift(),x=new XMLHttpRequest();
   x.open('POST','/api/upload?path='+enc(j.dir));x.setRequestHeader('X-KoDrop','1');
   x.upload.onprogress=e=>{if(e.lengthComputable)j.bar.value=e.loaded/e.total};
-  x.onloadend=()=>{busy=false;
-    if(x.status==200)j.row.remove();
+  x.onloadend=async()=>{busy=false;pump();
+    if(x.status==200){j.row.remove();if(j.ok)await j.ok()}
     else{let m='';try{m=JSON.parse(x.responseText).error}catch(e){}
-      j.label.textContent+=' — failed: '+(m||'network error')+' (tap to dismiss)';j.bar.remove();j.row.onclick=()=>j.row.remove()}
-    if(j.dir==cur&&!q.some(k=>k.dir==cur))load(cur);
-    pump()};
-  const fd=new FormData();fd.append('file',j.f,j.f.name);x.send(fd)}
+      j.label.textContent+=' — failed: '+(m||'network error')+' (tap to dismiss)';j.bar.remove();j.row.onclick=()=>j.row.remove();
+      if(j.bad)await j.bad()}
+    if(j.dir==cur&&!q.some(k=>k.dir==cur))load(cur)};
+  const fd=new FormData();for(const[f,n]of j.fs)fd.append('file',f,n);x.send(fd)}
 $('#ub').onclick=()=>$('#fi').click();
 $('#fi').onchange=e=>{upload(e.target.files,cur);e.target.value=''};
+$('#ufd').onclick=()=>$('#fd').click();
+$('#fd').onchange=e=>{const fs=[...e.target.files].map(f=>[f,f.webkitRelativePath]);e.target.value='';
+  if(fs.length)upFolder(fs[0][1].split('/')[0],fs,cur)};
 
 const dl=p=>{location.href='/api/dl?path='+enc(p)};
 function menu(e,p){modal((d,done)=>{

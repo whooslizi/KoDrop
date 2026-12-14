@@ -17,7 +17,8 @@ To update later, use Settings → Network → KoDrop → Check for update. It do
 1. In KOReader, go to Settings → Network → KoDrop → Run server. KOReader asks to turn Wi-Fi on if it's off.
 2. A popup shows the Kindle's IP, port and address. Type the address into a browser, or use Settings → Network → KoDrop → Show QR code.
 3. In the browser:
-   - Drag files onto the page to upload them, or tap Upload. Dropping files on a folder row uploads into that folder.
+   - Drag files or folders onto the page to upload them, or tap Upload or Upload folder. Dropping on a folder row uploads into that folder.
+   - If an uploaded folder already exists, the page asks whether to replace it or keep both.
    - Drag a row onto a folder or a breadcrumb to move it.
    - The ⋮ button on each row has Download, Rename, Move and Delete.
    - Use the checkboxes to move or delete several items.
@@ -40,7 +41,7 @@ Stored in `koreader/settings/kodrop.lua`.
 
 - Paths are relative to the root folder. `..` and symlinks leading outside the root are rejected.
 - `/mnt/us/koreader` is hidden unless you pick it (or a folder inside it) as the root.
-- Uploads go to `name.part` and are renamed when complete, so an interrupted upload leaves nothing behind. Existing files are never overwritten; a duplicate becomes `name (1).epub`.
+- Uploads go to `name.part` and are renamed when complete, so an interrupted upload leaves nothing behind. Existing files are never overwritten; a duplicate becomes `name (1).epub`. Replacing a folder deletes the old one only after the new one has fully uploaded.
 - Moving, renaming or deleting a book also updates KOReader's history, collections and `.sdr` reading progress.
 
 ## Troubleshooting

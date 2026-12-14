@@ -77,8 +77,15 @@ These are never listed:
 - Drag files from the desktop anywhere on the page to upload them into the current folder.
 - Drop files on a folder row or a path segment to upload into that folder instead.
 - On phones, tap Upload and pick one or more files.
+- Drag a folder onto the page, or tap Upload folder, to upload it with everything inside. Empty subfolders are skipped.
 
-Files upload one at a time, each with its own progress bar at the bottom of the page. A finished upload disappears from the list. A failed one stays with the error message; tap it to dismiss it.
+If a folder with the same name is already there, the page asks:
+
+- Replace: the new folder is uploaded under a hidden name, and only when every file has arrived is the old folder deleted and the new one renamed into place. If the upload fails, the hidden copy is deleted and the old folder is left alone. Anything inside the old folder goes, including the `.sdr` reading progress of its books, and its books are removed from history and collections.
+- Keep both: the new folder is saved as `name (1)`, `name (2)` and so on.
+- Cancel: nothing is uploaded.
+
+Files and folders upload one at a time, each with its own progress bar at the bottom of the page. A finished upload disappears from the list. A failed one stays with the error message; tap it to dismiss it.
 
 ### Moving
 
@@ -111,7 +118,7 @@ Every path the browser sends is relative to the root folder: `/documents` means 
 - The data is streamed to disk in 64 KB pieces, so file size isn't limited by memory.
 - A file is written as `<name>.part` and renamed to `<name>` when it's complete. If the connection drops, the upload fails, or the server stops mid-upload, the `.part` file is deleted.
 - An existing file is never overwritten. A second `book.epub` is saved as `book (1).epub`, then `book (2).epub`, and so on.
-- Only the base name of the uploaded file is used. Any folder part is dropped and control characters are removed. Names that are empty, `.`, `..` or longer than 255 bytes are rejected.
+- A file name may contain a folder part, like `Series/Vol 1/a.epub`. Missing folders are created inside the target folder, and existing ones are reused. Control characters are removed. A folder part naming an existing file fails with 409. Names that are empty, `.`, `..` or longer than 255 bytes are rejected.
 - If the disk fills up, the upload fails with "Write failed (storage full?)" and the partial file is deleted.
 
 ### Renaming, moving and deleting
@@ -161,10 +168,10 @@ Downloads a file as `application/octet-stream`, with a `Content-Disposition` hea
 
 `POST /api/upload?path=/documents`
 
-Body: `multipart/form-data` with one or more file fields. Fields without a file name are ignored. `Content-Length` is required. The response lists the names the files were saved as, after any renaming:
+Body: `multipart/form-data` with one or more file fields. Fields without a file name are ignored. A file name with `/` in it creates the folders it names. `Content-Length` is required. The response lists the names the files were saved as, after any renaming:
 
 ```json
-{"ok": true, "saved": ["a.epub", "a (1).epub"]}
+{"ok": true, "saved": ["a.epub", "a (1).epub", "Series/b.epub"]}
 ```
 
 `POST /api/mkdir`, body `{"path": "/documents/new folder"}`
@@ -195,7 +202,7 @@ Returns `{"ok": true}` and sets the cookie `kodrop=<token>; Path=/; HttpOnly; Sa
 | 401 | PIN required, or wrong PIN |
 | 403 | Path outside the root or inside the KOReader folder; missing `X-KoDrop` header; trying to change the root folder; file can't be opened |
 | 404 | Path doesn't exist, wrong type (file vs folder), or unknown endpoint |
-| 409 | The target name already exists |
+| 409 | The target name already exists, or an upload's folder part names a file |
 | 411 | Upload without `Content-Length` |
 | 413 | JSON body over 64 KB |
 | 429 | Too many wrong PINs; wait 60 seconds |
