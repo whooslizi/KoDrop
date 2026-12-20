@@ -19,6 +19,7 @@ To update later, use Settings → Network → KoDrop → Check for update. It do
 3. In the browser:
    - Drag files or folders onto the page to upload them, or tap Upload or Upload folder. Dropping on a folder row uploads into that folder.
    - If an uploaded folder already exists, the page asks whether to replace it or keep both.
+   - The Kindle asks you to Accept or Decline each upload, then lists the files it received.
    - Drag a row onto a folder or a breadcrumb to move it.
    - The ⋮ button on each row has Download, Rename, Move and Delete.
    - Use the checkboxes to move or delete several items.
@@ -33,6 +34,7 @@ While the server runs, the Kindle doesn't auto-suspend and KOReader doesn't turn
 | Port | 3636 | 1024 to 65535 |
 | Root folder | `/mnt/us` | Nothing outside it is visible |
 | PIN | none | 4 digits, asked once per server start |
+| Ask before receiving files | on | Uploads wait for Accept on the Kindle, 50 seconds at most |
 | Auto-stop | 15 min | 0 disables it |
 
 Stored in `koreader/settings/kodrop.lua`.

@@ -73,11 +73,15 @@ local fake_lfs = {
 local function realpath(p)
     if p == tmp or fake_lfs.attributes(p, "mode") then return p end
 end
-local changed = {}
+local changed, received = {}, {}
+local hooks = {
+    changed = function(d) changed[#changed + 1] = d end,
+    received = function(d, names) received = { d, names } end,
+}
 local handler = Api.new{
     root = tmp, html = "<html>", lfs = fake_lfs, realpath = realpath,
     json = { encode = function(t) return t.error and ('{"error":"' .. t.error .. '"}') or "{}" end },
-    hooks = { changed = function(d) changed[#changed + 1] = d end },
+    hooks = hooks,
 }
 
 local function fake_sock(input)
@@ -101,6 +105,7 @@ local function fake_sock(input)
     end
     function s:send(d, i) out[#out + 1] = d:sub(i) return #d end
     function s:close() end
+    function s:getpeername() return "10.0.0.2", 5000 end
     function s:settimeout() end
     function s:setoption() end
     return s, out
@@ -131,6 +136,7 @@ assert(f:read("*a") == payload1, "uploaded content mismatch")
 f:close()
 assert(not io.open(tmp .. "/a.epub.part", "rb"), ".part left behind")
 assert(changed[1] == tmp, "FileManager refresh hook not called")
+assert(received[1] == "/" and received[2][1] == "a.epub" and received[2][2] == "b.txt", "received hook")
 
 assert(request(upload):match("^HTTP/1.0 200"))
 assert(io.open(tmp .. "/a (1).epub", "rb"), "duplicate name not uniquified")
@@ -157,6 +163,26 @@ assert(io.open(tmp .. "/Top/sub/c.txt", "rb"), "folder upload did not create sub
 assert(folder_upload("Top/sub/c.txt"):match("^HTTP/1.0 200") and io.open(tmp .. "/Top/sub/c (1).txt", "rb"))
 assert(folder_upload("Top/../../x.txt"):match("^HTTP/1.0 400"), "dotdot folder accepted")
 assert(folder_upload("a.epub/x.txt"):match("^HTTP/1.0 409"), "file used as folder")
+
+local function ls() return io.popen("ls '" .. tmp .. "'"):read("*a") end
+local before = ls()
+local asked
+hooks.ask = function(t, reply) asked = t reply(false) end
+resp = request(upload:gsub("X%-KoDrop: 1", "X-KoDrop: 1\r\nX-KoDrop-Title: My%%20books"), nil)
+assert(resp:match("^HTTP/1.0 403") and resp:find("Declined"), resp)
+assert(asked.title == "My books" and asked.from == "10.0.0.2" and asked.size == #body and asked.dir == "/", "ask info")
+assert(ls() == before, "declined upload was saved")
+local later
+hooks.ask = function(t, reply) later = reply end
+local sock, out = fake_sock(upload)
+local srv = setmetatable({ sock = { accept = function() local s = sock sock = nil return s end },
+    handler = handler, encode = function(t) return t.error or "" end, conns = {}, last_activity = 0 }, Server)
+for _ = 1, 50 do srv:tick() end
+assert(#srv.conns == 1 and #out == 0 and ls() == before, "upload went ahead before approval")
+later(true)
+for _ = 1, 100000 do srv:tick() if #srv.conns == 0 then break end end
+assert(table.concat(out):match("^HTTP/1.0 200") and ls() ~= before, "accepted upload not saved")
+hooks.ask = nil
 
 os.execute("rm -rf '" .. tmp .. "'")
 print("kodrop spec: all checks passed")

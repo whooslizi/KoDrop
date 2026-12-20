@@ -139,15 +139,16 @@ async function upFolder(name,fs,dir){
     else{top='.kodrop-'+name;const tmp=join(dir,top),gone=()=>api('/api/delete',{paths:[tmp]}).catch(()=>{});
       await gone();bad=gone;
       ok=async()=>{try{await api('/api/delete',{paths:[join(dir,name)]});await api('/api/rename',{path:tmp,name})}catch(x){oops(x)}}}}
-  enqueue(fs.map(([f,r])=>[f,r.replace(/^[^/]*/,top)]),dir,name+'/',ok,bad)}
+  enqueue(fs.map(([f,r])=>[f,r.replace(/^[^/]*/,top)]),dir,name+'/ ('+fs.length+' files)',ok,bad)}
 
 const q=[];let busy=false;
-function upload(files,dir){for(const f of files)enqueue([[f,f.name]],dir,f.name)}
+// one request per selection, so the Kindle asks once
+function upload(files,dir){files=[...files];if(files.length)enqueue(files.map(f=>[f,f.name]),dir,files.length>1?files.length+' files':files[0].name)}
 function enqueue(fs,dir,title,ok,bad){const bar=h('progress',{max:1,value:0}),label=h('div',{},title+' → '+dir);
-  const row=h('div',{className:'up'},label,bar);$('#ups').append(row);q.push({fs,dir,bar,row,label,ok,bad});pump()}
+  const row=h('div',{className:'up'},label,bar);$('#ups').append(row);q.push({fs,dir,title,bar,row,label,ok,bad});pump()}
 function pump(){
   if(busy||!q.length)return;busy=true;const j=q.shift(),x=new XMLHttpRequest();
-  x.open('POST','/api/upload?path='+enc(j.dir));x.setRequestHeader('X-KoDrop','1');
+  x.open('POST','/api/upload?path='+enc(j.dir));x.setRequestHeader('X-KoDrop','1');x.setRequestHeader('X-KoDrop-Title',encodeURIComponent(j.title));
   x.upload.onprogress=e=>{if(e.lengthComputable)j.bar.value=e.loaded/e.total};
   x.onloadend=async()=>{busy=false;pump();
     if(x.status==200){j.row.remove();if(j.ok)await j.ok()}

@@ -20,10 +20,11 @@ The menu is under Settings → Network → KoDrop. The KoDrop entry itself shows
 | Port | Listening port, 1024 to 65535. Default 3636. |
 | Root folder | The top folder the browser can see. Default `/mnt/us`. |
 | PIN | Optional 4-digit PIN. Leave it empty to remove it. |
+| Ask before receiving files | On by default. Each upload waits for Accept on the Kindle. |
 | Auto-stop | Stops the server after N idle minutes. Default 15. 0 disables it. |
 | Check for update (version) | Looks for a newer release on GitHub and installs it. |
 
-Changing the port, root folder or PIN restarts the server if it's running. Changing auto-stop takes effect immediately without a restart.
+Changing the port, root folder or PIN restarts the server if it's running. Changing auto-stop or Ask before receiving files takes effect immediately without a restart.
 
 Settings are stored in `koreader/settings/kodrop.lua`.
 
@@ -85,7 +86,7 @@ If a folder with the same name is already there, the page asks:
 - Keep both: the new folder is saved as `name (1)`, `name (2)` and so on.
 - Cancel: nothing is uploaded.
 
-Files and folders upload one at a time, each with its own progress bar at the bottom of the page. A finished upload disappears from the list. A failed one stays with the error message; tap it to dismiss it.
+Uploads go one at a time, each with its own progress bar at the bottom of the page. The files picked or dropped together go in one upload, and each folder goes in its own. A finished upload disappears from the list. A failed one stays with the error message; tap it to dismiss it.
 
 ### Moving
 
@@ -115,6 +116,8 @@ Every path the browser sends is relative to the root folder: `/documents` means 
 
 ### Uploads
 
+- With Ask before receiving files on, the Kindle shows what is coming, its size, the sender's IP and the target folder, with Accept and Decline. Nothing is written before Accept. Decline fails the upload with "Declined on the Kindle". With no answer within 50 seconds, the prompt closes and the upload fails with "No answer on the Kindle".
+- After an upload, the Kindle shows a message listing the received files with their paths. Files received while it is still open are added to it, up to 15 names and a count of the rest.
 - The data is streamed to disk in 64 KB pieces, so file size isn't limited by memory.
 - A file is written as `<name>.part` and renamed to `<name>` when it's complete. If the connection drops, the upload fails, or the server stops mid-upload, the `.part` file is deleted.
 - An existing file is never overwritten. A second `book.epub` is saved as `book (1).epub`, then `book (2).epub`, and so on.
@@ -168,7 +171,7 @@ Downloads a file as `application/octet-stream`, with a `Content-Disposition` hea
 
 `POST /api/upload?path=/documents`
 
-Body: `multipart/form-data` with one or more file fields. Fields without a file name are ignored. A file name with `/` in it creates the folders it names. `Content-Length` is required. The response lists the names the files were saved as, after any renaming:
+Body: `multipart/form-data` with one or more file fields. Fields without a file name are ignored. A file name with `/` in it creates the folders it names. `Content-Length` is required. The optional `X-KoDrop-Title` header, URL-encoded, is the description shown in the Kindle's Accept prompt; without it the prompt says "files". The response lists the names the files were saved as, after any renaming:
 
 ```json
 {"ok": true, "saved": ["a.epub", "a (1).epub", "Series/b.epub"]}
@@ -200,7 +203,7 @@ Returns `{"ok": true}` and sets the cookie `kodrop=<token>; Path=/; HttpOnly; Sa
 |---|---|
 | 400 | Invalid path, JSON, name or multipart body; too many headers; upload ended early; moving a folder into itself |
 | 401 | PIN required, or wrong PIN |
-| 403 | Path outside the root or inside the KOReader folder; missing `X-KoDrop` header; trying to change the root folder; file can't be opened |
+| 403 | Path outside the root or inside the KOReader folder; missing `X-KoDrop` header; trying to change the root folder; file can't be opened; upload declined or not answered on the Kindle |
 | 404 | Path doesn't exist, wrong type (file vs folder), or unknown endpoint |
 | 409 | The target name already exists, or an upload's folder part names a file |
 | 411 | Upload without `Content-Length` |

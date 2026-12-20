@@ -88,6 +88,25 @@ local function refresh_fm()
     pending_refresh = {}
 end
 
+-- one message lists everything received until it is dismissed
+local recent, recent_msg = {}, nil
+local function show_received(dir, names)
+    for _, n in ipairs(names) do
+        -- a folder replace uploads into ".kodrop-<name>" and renames it afterwards
+        recent[#recent + 1] = (dir == "/" and "" or dir) .. "/" .. n:gsub("^%.kodrop%-", "")
+    end
+    local lines = { unpack(recent, 1, math.min(#recent, 15)) }
+    if #recent > 15 then lines[#lines + 1] = T(_("…and %1 more"), #recent - 15) end
+    local old, msg = recent_msg, nil
+    msg = InfoMessage:new{
+        text = T(_("KoDrop received:\n%1"), table.concat(lines, "\n")),
+        dismiss_callback = function() if recent_msg == msg then recent, recent_msg = {}, nil end end,
+    }
+    recent_msg = msg
+    if old then UIManager:close(old) end
+    UIManager:show(msg)
+end
+
 local function safe(fn)
     return function(...)
         local ok, err = pcall(fn, ...)
@@ -99,6 +118,20 @@ local hooks = {
         pending_refresh[dir] = true
         UIManager:unschedule(refresh_fm)
         UIManager:scheduleIn(1, refresh_fm)
+    end,
+    received = show_received,
+    ask = function(t, reply)
+        if not settings:nilOrTrue("review") then return reply(true) end
+        local box = require("ui/widget/confirmbox"):new{
+            text = T(_("Receive %1 (%2) from %3?\n\nInto: %4"),
+                t.title, require("util").getFriendlySize(t.size), t.from or "?", t.dir),
+            ok_text = _("Accept"),
+            cancel_text = _("Decline"),
+            ok_callback = function() reply(true) end,
+            cancel_callback = function() reply(false) end,
+        }
+        UIManager:show(box)
+        return function() UIManager:close(box) end
     end,
     moved = safe(function(old, new, is_file)
         local ReadHistory, ReadCollection = require("readhistory"), require("readcollection")
@@ -421,6 +454,14 @@ function KoDrop:addToMainMenu(menu_items)
                         end
                         touchmenu_instance:updateItems()
                     end)
+                end,
+            },
+            {
+                text = _("Ask before receiving files"),
+                checked_func = function() return settings:nilOrTrue("review") end,
+                callback = function()
+                    settings:flipNilOrTrue("review")
+                    settings:flush()
                 end,
             },
             {

@@ -2,6 +2,7 @@ local CHUNK = 64 * 1024
 local MAX_JSON = 64 * 1024
 local MAX_PIN_FAILS = 5
 local PIN_LOCKOUT = 60
+local ASK_TIMEOUT = 50 -- under the server's 60 s idle timeout, so the browser gets an answer
 
 local Api = {}
 
@@ -218,6 +219,22 @@ function Api.new(opts)
         local remaining = tonumber(c.req.headers["content-length"] or "")
         if not remaining then fail(411, "Content-Length required") end
 
+        if hooks.ask then
+            local title = (c.req.headers["x-kodrop-title"] or "files")
+                :gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end):sub(1, 120)
+            local answer
+            local close = hooks.ask({ title = title, size = remaining, from = (c.sock:getpeername()), dir = r },
+                function(yes) answer = yes end)
+            local deadline = os.time() + ASK_TIMEOUT
+            local okw, werr = pcall(function()
+                while answer == nil and os.time() < deadline do c:pause(true) end
+            end)
+            if answer == nil and close then close() end
+            if not okw then error(werr, 0) end
+            if answer == false then fail(403, "Declined on the Kindle") end
+            if not answer then fail(403, "No answer on the Kindle") end
+        end
+
         local saved, current = {}, nil
         local function unique(into, name)
             local stem, ext = name:match("^(.+)(%.[^.]+)$")
@@ -281,7 +298,10 @@ function Api.new(opts)
             current.f:close()
             os.remove(current.part)
         end
-        if #saved > 0 then hooks.changed(dir) end
+        if #saved > 0 then
+            hooks.changed(dir)
+            hooks.received(r, saved)
+        end
         if not okd then error(err, 0) end
         ok(c, { ok = true, saved = saved })
     end
