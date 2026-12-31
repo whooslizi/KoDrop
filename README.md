@@ -19,13 +19,19 @@ To update later, use Settings → Network → KoDrop → Check for update. It do
 3. In the browser:
    - Drag files or folders onto the page to upload them, or tap Upload or Upload folder. Dropping on a folder row uploads into that folder.
    - If an uploaded folder already exists, the page asks whether to replace it or keep both.
-   - The Kindle asks you to Accept or Decline each upload, then lists the files it received.
+   - The Kindle asks you to Accept or Decline each upload, then lists the files it received. While it waits for your answer, the row says "Waiting for the device to accept…".
    - Drag a row onto a folder or a breadcrumb to move it.
    - The ⋮ button on each row has Download, Rename, Move and Delete.
    - Use the checkboxes to move or delete several items.
 4. Untick Run server when you're done. The server also stops after 15 idle minutes, on suspend, and when KOReader exits.
 
 While the server runs, the Kindle doesn't auto-suspend and KOReader doesn't turn Wi-Fi off.
+
+## Send to another Kindle
+
+In KOReader's file browser, hold a book and tap Send with KoDrop. KoDrop scans the network for a few seconds and lists every other device running KoDrop on the default port 3636. Pick one: the file is uploaded to the top of that device's root folder, and the other Kindle shows the same Accept or Decline prompt as browser uploads.
+
+The other device needs its server running; the sending one doesn't. If the other device has a PIN set, the send fails with "PIN required". A device listening on a different port is not found.
 
 ### Settings
 
@@ -83,7 +89,7 @@ Responses are JSON; errors are `{"error": "..."}` with a matching status code. P
 
 | Request | Body | Response |
 |---|---|---|
-| `GET /api/ls?path=/documents` | | `{path, entries:[{name, dir, size, mtime}]}` |
+| `GET /api/ls?path=/documents` | | `{path, entries:[{name, dir, size, mtime}], ask}` |
 | `GET /api/dl?path=/documents/a.epub` | | the file |
 | `POST /api/upload?path=/documents` | `multipart/form-data` | `{ok, saved:[names]}` |
 | `POST /api/mkdir` | `{"path": "/documents/new"}` | `{ok}` |

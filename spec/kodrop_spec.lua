@@ -61,6 +61,7 @@ os.remove(tmp)
 assert(os.execute("mkdir " .. tmp))
 local dirs = { [tmp] = true }
 local fake_lfs = {
+    dir = function(p) return io.popen("ls -a '" .. p .. "'"):lines() end,
     mkdir = function(p) dirs[p] = os.execute("mkdir '" .. p .. "'") return dirs[p] end,
     attributes = function(p, what)
         local m
@@ -70,6 +71,7 @@ local fake_lfs = {
         return m and { mode = m }
     end,
 }
+fake_lfs.symlinkattributes = fake_lfs.attributes
 local function realpath(p)
     if p == tmp or fake_lfs.attributes(p, "mode") then return p end
 end
@@ -80,7 +82,11 @@ local hooks = {
 }
 local handler = Api.new{
     root = tmp, html = "<html>", lfs = fake_lfs, realpath = realpath,
-    json = { encode = function(t) return t.error and ('{"error":"' .. t.error .. '"}') or "{}" end },
+    json = { encode = function(t)
+        if t.error then return '{"error":"' .. t.error .. '"}' end
+        if t.ask ~= nil then return '{"ask":' .. tostring(t.ask) .. '}' end
+        return "{}"
+    end },
     hooks = hooks,
 }
 
@@ -183,6 +189,12 @@ later(true)
 for _ = 1, 100000 do srv:tick() if #srv.conns == 0 then break end end
 assert(table.concat(out):match("^HTTP/1.0 200") and ls() ~= before, "accepted upload not saved")
 hooks.ask = nil
+
+-- /api/ls tells the page whether the Kindle will ask Accept/Decline
+hooks.review = function() return true end
+assert(request("GET /api/ls?path=%2F HTTP/1.1\r\n\r\n"):find('"ask":true', 1, true), "ask flag on")
+hooks.review = nil
+assert(request("GET /api/ls?path=%2F HTTP/1.1\r\n\r\n"):find('"ask":false', 1, true), "ask flag off")
 
 os.execute("rm -rf '" .. tmp .. "'")
 print("kodrop spec: all checks passed")

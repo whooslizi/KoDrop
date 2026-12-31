@@ -46,7 +46,7 @@ body.dragging #dz{display:block}
 <div id="ups"></div><div id="dz"></div>
 <script>
 const $=s=>document.querySelector(s), enc=encodeURIComponent;
-let cur='/', items=[];
+let cur='/', items=[], askOn=false;
 const sel=new Set();
 function h(t,p,...c){const e=document.createElement(t);for(const k in p||{}){const v=p[k];if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else if(k in e)e[k]=v;else e.setAttribute(k,v)}e.append(...c);return e}
 const join=(d,n)=>(d=='/'?'':d)+'/'+n, parent=p=>p.replace(/\/[^/]*$/,'')||'/', base=p=>p.split('/').pop();
@@ -83,7 +83,7 @@ function pin(){return pinP=pinP||(async()=>{
 function go(p){const hh='#'+enc(p);if(location.hash===hh)load(p);else location.hash=hh}
 addEventListener('hashchange',()=>load(here()));
 async function load(p){
-  try{const d=await api('/api/ls?path='+enc(p));cur=d.path;items=Object.values(d.entries||{});sel.clear();render()}
+  try{const d=await api('/api/ls?path='+enc(p));cur=d.path;items=Object.values(d.entries||{});askOn=!!d.ask;sel.clear();render()}
   catch(e){oops(e);if(p!='/')go('/')}}
 
 function render(){
@@ -148,9 +148,10 @@ function enqueue(fs,dir,title,ok,bad){const bar=h('progress',{max:1,value:0}),la
   const row=h('div',{className:'up'},label,bar);$('#ups').append(row);q.push({fs,dir,title,bar,row,label,ok,bad});pump()}
 function pump(){
   if(busy||!q.length)return;busy=true;const j=q.shift(),x=new XMLHttpRequest();
+  const wait=h('div',{className:'mut',hidden:true},'Waiting for the device to accept…');j.row.append(wait);
   x.open('POST','/api/upload?path='+enc(j.dir));x.setRequestHeader('X-KoDrop','1');x.setRequestHeader('X-KoDrop-Title',encodeURIComponent(j.title));
-  x.upload.onprogress=e=>{if(e.lengthComputable)j.bar.value=e.loaded/e.total};
-  x.onloadend=async()=>{busy=false;pump();
+  x.upload.onprogress=e=>{if(e.lengthComputable)j.bar.value=e.loaded/e.total;if(askOn&&e.loaded>=e.total)wait.hidden=false};
+  x.onloadend=async()=>{busy=false;pump();wait.remove();
     if(x.status==200){j.row.remove();if(j.ok)await j.ok()}
     else{let m='';try{m=JSON.parse(x.responseText).error}catch(e){}
       j.label.textContent+=' — failed: '+(m||'network error')+' (tap to dismiss)';j.bar.remove();j.row.onclick=()=>j.row.remove();

@@ -179,7 +179,8 @@ function Api.new(opts)
             if x.dir ~= y.dir then return x.dir end
             return x.name:lower() < y.name:lower()
         end)
-        ok(c, { path = r, entries = entries })
+        -- ask: the Kindle will prompt Accept/Decline, so the page can say "waiting"
+        ok(c, { path = r, entries = entries, ask = hooks.review and hooks.review() or false })
     end
 
     routes["GET /api/dl"] = function(c)

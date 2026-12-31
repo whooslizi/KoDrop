@@ -88,6 +88,8 @@ If a folder with the same name is already there, the page asks:
 
 Uploads go one at a time, each with its own progress bar at the bottom of the page. The files picked or dropped together go in one upload, and each folder goes in its own. A finished upload disappears from the list. A failed one stays with the error message; tap it to dismiss it.
 
+If Ask before receiving files is on, each row says "Waiting for the device to accept…" once its data has left the browser, and stays until the Kindle accepts or the upload fails.
+
 ### Moving
 
 - Drag a row onto a folder row or a path segment.
@@ -143,6 +145,18 @@ Other rules:
 
 If KOReader's file browser is showing a folder that changed, it refreshes about one second after the last change. A batch of uploads causes one refresh.
 
+## Sending a book to another Kindle
+
+In KOReader's file browser, hold a book and tap Send with KoDrop.
+
+- KoDrop scans every address in the sending Kindle's local /24 range on the default port 3636. A device counts if it answers with the KoDrop page, whatever its settings. The scan gives up after 3 seconds; unreachable addresses just never answer.
+- The picker lists the addresses found, and Cancel. Pick one to send the file.
+- The file is uploaded to the top of the other device's root folder through its normal upload path, so its own rules apply: the Accept prompt (with the file name and the sender's IP), the root folder boundary, "name (1)" renaming, the received-files message and its PIN if one is set.
+- The receiving device needs its server running. The sending one does not, so this also works with the sender's server stopped.
+- A PIN on the receiving device fails the send with "PIN required", since there is no way to enter it from the sending Kindle.
+- The send blocks KOReader's screen while it runs. It shows "Sending name to address…" and finishes when the other device answers, which can take up to its 50 second Accept timeout plus the transfer. The sending Kindle does not suspend during it.
+- Only the default port 3636 is scanned. A device set to another port is not found, even if you know its address.
+
 ## HTTP API
 
 Everything the page does goes through this API, so you can script it, for example with `curl`.
@@ -159,10 +173,10 @@ General rules:
 
 `GET /api/ls?path=/documents`
 
-Lists a folder. Folders come first, then files, sorted by name ignoring case. `mtime` is a Unix timestamp.
+Lists a folder. Folders come first, then files, sorted by name ignoring case. `mtime` is a Unix timestamp. `ask` is true when the Kindle will show its Accept prompt for uploads, so a client can tell an upload is waiting on a person.
 
 ```json
-{"path": "/documents", "entries": [{"name": "a.epub", "dir": false, "size": 1048576, "mtime": 1731700000}]}
+{"path": "/documents", "entries": [{"name": "a.epub", "dir": false, "size": 1048576, "mtime": 1731700000}], "ask": true}
 ```
 
 `GET /api/dl?path=/documents/a.epub`

@@ -1,5 +1,6 @@
 local DataStorage = require("datastorage")
 local Device = require("device")
+local ButtonDialog = require("ui/widget/buttondialog")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
 local JSON = require("json")
@@ -120,6 +121,7 @@ local hooks = {
         UIManager:scheduleIn(1, refresh_fm)
     end,
     received = show_received,
+    review = function() return settings:nilOrTrue("review") end,
     ask = function(t, reply)
         if not settings:nilOrTrue("review") then return reply(true) end
         local box = require("ui/widget/confirmbox"):new{
@@ -191,6 +193,149 @@ end
 local function show_qr()
     local u = running and url()
     if u then UIManager:show(require("ui/widget/qrmessage"):new{ title = "KoDrop", text = u }) end
+end
+
+-- Send with KoDrop: sweep the local /24 for other KoDrop servers on the default port
+local SCAN_TIMEOUT = 3
+local SEND_CHUNK = 64 * 1024
+
+local function probe_ready(sk, found)
+    -- a refused connection also reads as writable, so the GET is the real test
+    sk:settimeout(0.5)
+    local peer = sk:getpeername()
+    sk:send("GET / HTTP/1.0\r\n\r\n")
+    local body, _, partial = sk:receive("*a")
+    sk:close()
+    if (body or partial or ""):find("<title>KoDrop</title>", 1, true) then
+        found[#found + 1] = peer
+    end
+end
+
+local function scan_lan(on_done)
+    local ip = local_ip()
+    if not ip then return on_done(nil, _("Wi-Fi is not connected.")) end
+    local prefix, mine = ip:match("^(%d+%.%d+%.%d+%.)(%d+)$")
+    if not prefix then return on_done(nil, _("No IPv4 address on Wi-Fi.")) end
+    mine = tonumber(mine)
+    local socks, found = {}, {}
+    for n = 1, 254 do
+        if n ~= mine then
+            local sk = socket.tcp()
+            if sk then
+                sk:settimeout(0)
+                -- "timeout" is expected: the connect keeps going in the background
+                sk:connect(prefix .. n, DEFAULT_PORT)
+                socks[#socks + 1] = sk
+            end
+        end
+    end
+    local deadline = socket.gettime() + SCAN_TIMEOUT
+    local function step()
+        -- select itself can fail (fd too large for the set); keep what we have then
+        local ok, _, writable = pcall(socket.select, {}, socks, 0.02)
+        if ok then
+            local ready = {}
+            for _, sk in ipairs(writable) do ready[sk] = true end
+            for i = #socks, 1, -1 do
+                if ready[socks[i]] then probe_ready(table.remove(socks, i), found) end
+            end
+        end
+        if not ok or #socks == 0 or socket.gettime() >= deadline then
+            for _, sk in ipairs(socks) do sk:close() end
+            table.sort(found)
+            on_done(found)
+        else
+            UIManager:scheduleIn(0.05, step)
+        end
+    end
+    step()
+end
+
+local function send_file(path, host)
+    local name = path:match("([^/]+)$")
+    local f = io.open(path, "rb")
+    if not f then
+        return UIManager:show(InfoMessage:new{ icon = "notice-warning", text = T(_("Cannot open %1."), name) })
+    end
+    local size = f:seek("end")
+    f:seek("set")
+    UIManager:show(InfoMessage:new{ text = T(_("Sending %1 to %2…\n\nThe other device must accept it."), name, host) })
+    UIManager:forceRePaint()
+    local boundary = "kodrop" .. tostring(os.time()) .. (tostring(math.random()):gsub("%D", ""))
+    local title = name:gsub("[^%w%-_%. ]", function(ch) return string.format("%%%02X", ch:byte()) end)
+    local part = "--" .. boundary .. '\r\nContent-Disposition: form-data; name="file"; filename="'
+        .. name:gsub('[%"%c]', "_") .. '"\r\nContent-Type: application/octet-stream\r\n\r\n'
+    local tail = "\r\n--" .. boundary .. "--\r\n"
+    local req = string.format(
+        "POST /api/upload?path=%%2F HTTP/1.0\r\nHost: %s\r\nX-KoDrop: 1\r\nX-KoDrop-Title: %s\r\n"
+            .. "Content-Type: multipart/form-data; boundary=%s\r\nContent-Length: %d\r\n\r\n",
+        host, title, boundary, #part + size + #tail)
+    local fail
+    local sk = socket.tcp()
+    if sk then
+        sk:settimeout(10)
+        local okc, err = sk:connect(host, DEFAULT_PORT)
+        if not okc then fail = T(_("Connection failed: %1"), err) end
+        -- the other device may hold the body for up to 50 s waiting for its owner
+        sk:settimeout(70)
+        local function push(s)
+            local i = 0
+            while not fail and i < #s do
+                local n, e = sk:send(s, i + 1)
+                if n then i = n else fail = T(_("Sending failed: %1"), e) end
+            end
+        end
+        if not fail then push(req) push(part) end
+        while not fail do
+            local chunk = f:read(SEND_CHUNK)
+            if not chunk then break end
+            if chunk ~= "" then push(chunk) end
+        end
+        if not fail then push(tail) end
+        if not fail then
+            local body, _, partial = sk:receive("*a")
+            body = body or partial or ""
+            local code = body:match("^HTTP/%d%.%d (%d+)")
+            if code ~= "200" then
+                fail = body:match('"error":"([^"]*)"') or (code and T(_("HTTP %1"), code))
+                    or _("No answer from the other device.")
+            end
+        end
+        sk:close()
+    else
+        fail = _("Not enough memory.")
+    end
+    f:close()
+    UIManager:show(InfoMessage:new{
+        icon = fail and "notice-warning" or nil,
+        text = fail or T(_("Sent %1 to %2."), name, host),
+        timeout = fail and 6 or 4,
+    })
+end
+
+local function send_dialog(file)
+    local scanning = InfoMessage:new{ text = _("Scanning for KoDrop devices…") }
+    UIManager:show(scanning)
+    scan_lan(function(found, err)
+        UIManager:close(scanning)
+        if not found or #found == 0 then
+            return UIManager:show(InfoMessage:new{
+                icon = "notice-warning", timeout = 4,
+                text = err or _("No other KoDrop devices found on the network."),
+            })
+        end
+        local picker
+        local rows = {}
+        for _, host in ipairs(found) do
+            rows[#rows + 1] = { { text = host, callback = function()
+                UIManager:close(picker)
+                send_file(file, host)
+            end } }
+        end
+        rows[#rows + 1] = { { text = _("Cancel"), callback = function() UIManager:close(picker) end } }
+        picker = ButtonDialog:new{ title = _("Send with KoDrop"), title_align = "center", buttons = rows }
+        UIManager:show(picker)
+    end)
 end
 
 local function start()
@@ -363,6 +508,20 @@ local KoDrop = WidgetContainer:extend{
 
 function KoDrop:init()
     self.ui.menu:registerToMainMenu(self)
+    -- the hold menu lives on the FileManager instance; a reader has none
+    if self.ui.addFileDialogButtons then
+        self.ui:addFileDialogButtons("kodrop", function(file, is_file)
+            if not is_file then return nil end
+            return { {
+                text = _("Send with KoDrop"),
+                callback = function()
+                    local fc = self.ui.file_chooser
+                    if fc and fc.file_dialog then UIManager:close(fc.file_dialog) end
+                    send_dialog(file)
+                end,
+            } }
+        end)
+    end
 end
 
 function KoDrop:onSuspend() stop() end
